@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard - Sistem Lomba Panahan</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="common.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>🎯 Sistem Lomba Panahan</h1>
+  <nav>
+    <a href="index.html" class="active">Dashboard</a>
+    <a href="admin.html">Admin</a>
+    <a href="juri.html">Juri</a>
+    <a href="scoreboard.html" target="_blank">Scoreboard 🖥️</a>
+  </nav>
+</header>
+
+<main class="container">
+  <h1 class="page-title">Dashboard</h1>
+  <p class="page-sub">Ringkasan realtime data lomba panahan. Semua data tersinkron otomatis lewat Firebase Realtime Database.</p>
+
+  <div class="stat-grid">
+    <div class="stat-card"><div class="num" id="stat-atlet">-</div><div class="lbl">Total Atlet</div></div>
+    <div class="stat-card"><div class="num" id="stat-kategori">-</div><div class="lbl">Kategori Aktif</div></div>
+    <div class="stat-card"><div class="num" id="stat-selesai">-</div><div class="lbl">Skor Lengkap (72 panah)</div></div>
+    <div class="stat-card"><div class="num" id="stat-aduan">-</div><div class="lbl">Aduan Pending</div></div>
+  </div>
+
+  <div class="card">
+    <h3>Navigasi Cepat</h3>
+    <div class="toolbar">
+      <a class="btn" href="admin.html">🛠️ Buka Halaman Admin</a>
+      <a class="btn outline" href="juri.html">🧑‍⚖️ Buka Halaman Juri</a>
+      <a class="btn gold" href="scoreboard.html" target="_blank">🖥️ Buka Live Scoreboard</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Cara Kerja</h3>
+    <ul style="font-size:13.5px; color:var(--muted); line-height:1.8; margin:0; padding-left:18px;">
+      <li><b>admin.html</b> — tambah/kelola atlet, generate QR Code juri, unduh/unggah template Excel, lihat ranking per kategori, kelola bracket, dan tinjau aduan.</li>
+      <li><b>juri.html</b> — dibuka lewat pemindaian QR Code khusus tiap atlet (atau dipilih manual), untuk input skor per sesi. Hanya bisa melihat total skor atlet itu sendiri.</li>
+      <li><b>scoreboard.html</b> — tampilan besar untuk layar proyektor, menampilkan ranking teratas tiap kategori dan diperbarui otomatis tanpa refresh.</li>
+    </ul>
+  </div>
+
+  <div class="info-box" id="config-status"></div>
+</main>
+
+<script>
+  db.ref('athletes').on('value', snap => {
+    const athletes = snap.val() || {};
+    document.getElementById('stat-atlet').textContent = Object.keys(athletes).length;
+    document.getElementById('stat-kategori').textContent = getAllCategories(athletes).length;
+
+    db.ref('scores').once('value', snap2 => {
+      const scores = snap2.val() || {};
+      let complete = 0;
+      Object.keys(athletes).forEach(id => {
+        const st = computeStats(scores[id]);
+        if (st.filled === RULES.SESSIONS * RULES.ENDS * RULES.ARROWS) complete++;
+      });
+      document.getElementById('stat-selesai').textContent = complete;
+    });
+  });
+
+  db.ref('complaints').on('value', snap => {
+    const complaints = snap.val() || {};
+    const pending = Object.values(complaints).filter(c => c.status === 'Pending').length;
+    document.getElementById('stat-aduan').textContent = pending;
+  });
+
+  document.getElementById('config-status').textContent = isFirebaseConfigured
+    ? '✅ Firebase sudah terhubung. Data akan tersinkron realtime ke semua perangkat.'
+    : '⚠️ Firebase belum dikonfigurasi — lihat firebase-config.js untuk instruksi setup.';
+</script>
+</body>
+</html>

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Input Skor Juri - Sistem Lomba Panahan</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="common.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>🧑‍⚖️ Halaman Juri</h1>
+  <nav><a href="index.html">Dashboard</a></nav>
+</header>
+
+<main class="container" style="max-width:640px;">
+
+  <div id="picker-card" class="card">
+    <h3>Pilih Atlet</h3>
+    <p class="page-sub" style="margin-bottom:10px;">Biasanya halaman ini dibuka otomatis lewat QR Code atlet. Jika belum ada atlet terpilih, pilih manual di bawah ini.</p>
+    <div class="form-grid">
+      <div>
+        <label>Atlet</label>
+        <select id="picker-select"><option value="">-- Pilih Atlet --</option></select>
+      </div>
+      <div><button class="btn gold" onclick="goToAthlete()">Buka Halaman Skor</button></div>
+    </div>
+  </div>
+
+  <div id="skor-card" class="card hidden">
+    <h3 id="athlete-title">Input Skor</h3>
+    <p class="page-sub" id="athlete-sub"></p>
+    <div class="info-box">Mode Juri: Anda hanya dapat melihat &amp; mengisi skor atlet ini. Ranking global tidak ditampilkan di halaman ini.</div>
+
+    <div id="skor-warning" class="warning-box hidden"></div>
+
+    <div class="session-tabs">
+      <button id="tab-s1" class="active" onclick="switchSession(1)">Sesi 1</button>
+      <button id="tab-s2" onclick="switchSession(2)">Sesi 2</button>
+    </div>
+
+    <div style="overflow-x:auto;">
+      <table class="score-table">
+        <thead>
+          <tr><th>Rambahan</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>Total</th></tr>
+        </thead>
+        <tbody id="score-grid-body"></tbody>
+      </table>
+    </div>
+
+    <div class="totals-strip">
+      <div>Total Sesi 1<b id="tot-s1">0</b></div>
+      <div>Total Sesi 2<b id="tot-s2">0</b></div>
+      <div>Total Akhir<b id="tot-all">0</b></div>
+      <div>Jumlah 10<b id="tot-10">0</b></div>
+      <div>Jumlah X<b id="tot-x">0</b></div>
+    </div>
+  </div>
+</main>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  let athleteId = params.get('id');
+  let currentSession = 1;
+  let localScore = null; // cache realtime dari Firebase untuk atlet ini
+
+  function goToAthlete(){
+    const id = document.getElementById('picker-select').value;
+    if (!id) return;
+    location.href = 'juri.html?id=' + id;
+  }
+
+  // Isi dropdown pemilihan manual
+  db.ref('athletes').once('value', snap => {
+    const athletes = snap.val() || {};
+    const sel = document.getElementById('picker-select');
+    Object.keys(athletes).forEach(id => {
+      const a = athletes[id];
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = `${a.nama} (${a.gender}, ${a.busur}, ${a.jarak}m)`;
+      sel.appendChild(opt);
+    });
+  });
+
+  if (athleteId){
+    document.getElementById('picker-card').classList.add('hidden');
+    document.getElementById('skor-card').classList.remove('hidden');
+    initAthletePage(athleteId);
+  }
+
+  function initAthletePage(id){
+    db.ref('athletes/' + id).once('value', snap => {
+      const a = snap.val();
+      if (!a){
+        document.getElementById('athlete-title').textContent = 'Atlet tidak ditemukan';
+        document.getElementById('athlete-sub').textContent = 'ID atlet pada tautan ini tidak valid.';
+        return;
+      }
+      document.getElementById('athlete-title').textContent = '🏹 ' + a.nama;
+      document.getElementById('athlete-sub').textContent = `${a.gender} · Busur ${a.busur} · Jarak ${a.jarak}m`;
+    });
+
+    // Realtime listener skor atlet ini
+    db.ref('scores/' + id).on('value', snap => {
+      localScore = snap.val() || {};
+      renderScoreGrid();
+    });
+  }
+
+  function switchSession(s){
+    currentSession = s;
+    document.getElementById('tab-s1').classList.toggle('active', s === 1);
+    document.getElementById('tab-s2').classList.toggle('active', s === 2);
+    renderScoreGrid();
+  }
+
+  function renderScoreGrid(){
+    if (!athleteId) return;
+    const sKey = 's' + currentSession;
+    const sess = (localScore && localScore[sKey]) || {};
+    const body = document.getElementById('score-grid-body');
+    body.innerHTML = '';
+
+    for (let e = 0; e < RULES.ENDS; e++){
+      const end = sess['e'+e] || {};
+      const tr = document.createElement('tr');
+      let rowHtml = `<td><b>Rambahan ${e+1}</b></td>`;
+      let endTotal = 0;
+      for (let a = 0; a < RULES.ARROWS; a++){
+        const arrow = end['a'+a] || { score:null, isX:false };
+        const invalidClass = (arrow.score !== null && arrow.score !== undefined && !isValidScore(arrow.score)) ? 'invalid' : '';
+        if (isValidScore(arrow.score)) endTotal += Number(arrow.score);
+        const xDisabled = Number(arrow.score) === 10 ? '' : 'disabled';
+        rowHtml += `
+          <td>
+            <div class="arrow-cell">
+              <input type="number" min="0" max="10" class="${invalidClass}"
+                value="${arrow.score === null || arrow.score === undefined ? '' : arrow.score}"
+                onchange="updateArrow(${e},${a},this.value)">
+              <label class="xwrap">
+                <input type="checkbox" ${arrow.isX ? 'checked' : ''} ${xDisabled}
+                  onchange="updateArrowX(${e},${a},this.checked)"> X
+              </label>
+            </div>
+          </td>`;
+      }
+      rowHtml += `<td class="end-total">${endTotal}</td>`;
+      tr.innerHTML = rowHtml;
+      body.appendChild(tr);
+    }
+
+    updateTotalsStrip();
+  }
+
+  function updateArrow(endIdx, arrowIdx, value){
+    const sKey = 's' + currentSession;
+    const path = `scores/${athleteId}/${sKey}/e${endIdx}/a${arrowIdx}`;
+    if (value === ''){
+      db.ref(path).set({ score: null, isX: false });
+      return;
+    }
+    if (!isValidScore(value)){
+      db.ref(path + '/score').set(value); // simpan mentah supaya ditandai merah, tidak dihitung
+      document.getElementById('skor-warning').textContent = '⚠️ Skor harus berupa angka bulat 0–10.';
+      document.getElementById('skor-warning').classList.remove('hidden');
+      return;
+    }
+    document.getElementById('skor-warning').classList.add('hidden');
+    const num = Number(value);
+    const updates = { score: num };
+    if (num !== 10) updates.isX = false;
+    db.ref(path).update(updates);
+  }
+  function updateArrowX(endIdx, arrowIdx, checked){
+    const sKey = 's' + currentSession;
+    db.ref(`scores/${athleteId}/${sKey}/e${endIdx}/a${arrowIdx}/isX`).set(checked);
+  }
+
+  function updateTotalsStrip(){
+    const stats = computeStats(localScore || {});
+    document.getElementById('tot-s1').textContent = stats.s1total;
+    document.getElementById('tot-s2').textContent = stats.s2total;
+    document.getElementById('tot-all').textContent = stats.total;
+    document.getElementById('tot-10').textContent = stats.count10;
+    document.getElementById('tot-x').textContent = stats.countX;
+  }
+</script>
+</body>
+</html>
